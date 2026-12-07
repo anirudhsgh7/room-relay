@@ -28,20 +28,27 @@ jobs:
       ROOMRELAY_CAMPUS_TIMEZONE: Europe/London
       DATABASE_URL: postgresql://roomrelay:roomrelay_test@127.0.0.1:5432/roomrelay_test
       DATABASE_URL_UNPOOLED: postgresql://roomrelay:roomrelay_test@127.0.0.1:5432/roomrelay_test
-      TEST_DATABASE_URL: postgresql://roomrelay:roomrelay_test@127.0.0.1:5432/roomrelay_test
+      # Keep the suite off the demo database. Tests truncate their database and
+      # seed fixed dates; the smoke test needs the current demo fixtures.
+      TEST_DATABASE_URL: postgresql://roomrelay:roomrelay_test@127.0.0.1:5432/roomrelay_ci_test
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Create disposable test database
+        env:
+          PGPASSWORD: roomrelay_test
+        run: createdb -h 127.0.0.1 -p 5432 -U roomrelay roomrelay_ci_test
 
       - name: Initialize database and demo fixtures
         run: npm run db:setup
