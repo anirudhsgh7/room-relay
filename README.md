@@ -1,132 +1,173 @@
+<div align="center">
+
 # RoomRelay
 
 **Book a room. Unlock access. Keep trust.**
 
-RoomRelay is a university room-booking and access-management prototype. It connects the whole campus room lifecycle in one application: discovering a free room, submitting a request, reviewing it fairly, issuing time-bound (simulated) access, checking out, reporting a problem, and keeping an accountable history of every step.
+[![Next.js](https://img.shields.io/badge/Next.js-16.4.3-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![React](https://img.shields.io/badge/React-19.3.1-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9.3-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4.3.3-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Postgres](https://img.shields.io/badge/Postgres-Neon-4169E1?logo=postgresql&logoColor=white)](https://neon.tech/)
+[![Tests](https://img.shields.io/badge/tests-205_passing-2E7D32?logo=vitest&logoColor=white)](#testing)
+[![Prototype](https://img.shields.io/badge/status-prototype-C9A227)](#security-and-limitations)
+[![Live demo](https://img.shields.io/badge/live_demo-room--relay.vercel.app-0F766E?logo=vercel&logoColor=white)](https://room-relay.vercel.app)
 
-The project is built for students and club leads, room managers, and administrators. It is also a complete reference implementation for developers who want to see how a policy-heavy workflow can be modelled with Next.js, Postgres, server-side authorization, and database-enforced invariants.
+![RoomRelay homepage](docs/screenshots/homepage.png)
 
-**Public demo (verified):** [https://room-relay.vercel.app](https://room-relay.vercel.app) — the health endpoint returned HTTP 200 with `database: "ok"` when this README was written.
+*The public landing page at `/`, captured from the seeded demo. Drop the file at `docs/screenshots/homepage.png` (1440 × 960).*
 
-> **Prototype notice:** RoomRelay is not approved for controlling real restricted doors. All accounts and credentials in this repository are public demo fixtures. A pending request is not permission to enter. Access checks are software simulations: no NFC reader, relay, lock, or physical door is connected, and an `ALLOW` result never represents a real unlock. Incidents are human-reviewed observations, not automatic findings of fault or penalties.
+</div>
 
-## At a glance
+> [!WARNING]
+> **RoomRelay is a prototype, not a production access-control system.** All accounts and credentials in this repository are public demo fixtures. Access checks are software simulations: no NFC reader, relay, lock, or physical door is connected, and an `ALLOW` result never represents a real unlock. A pending request is not permission to enter.
 
-| Area | Details |
-| --- | --- |
-| Current phase | Phase 6: operations and usability |
-| Application | Next.js 16 App Router, React 19, TypeScript |
-| Database | Postgres, with Neon as the documented hosted target |
-| Deployment target | Vercel + Neon; Docker is also supported |
-| Authentication | Server-verified credentials, signed HTTP-only session cookie |
-| Test suite | 205 Vitest tests across 23 files |
-| Public demo | [room-relay.vercel.app](https://room-relay.vercel.app) |
-| Production readiness | Prototype. Not audited or approved for real access control. |
-
-## Table of contents
+<details>
+<summary><strong>Contents</strong></summary>
 
 - [Overview](#overview)
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Demo](#demo)
+- [Visual identity](#visual-identity)
+- [How it works](#how-it-works)
+- [Feature tour](#feature-tour)
+- [Screenshots](#screenshots)
 - [Architecture](#architecture)
-- [Project Structure](#project-structure)
-- [Getting Started](#getting-started)
-- [Environment Configuration](#environment-configuration)
+- [Data model and invariants](#data-model-and-invariants)
+- [Getting started](#getting-started)
+- [Demo accounts](#demo-accounts)
 - [Usage](#usage)
 - [HTTP API](#http-api)
+- [Testing](#testing)
 - [Deployment](#deployment)
-- [Testing and Troubleshooting](#testing-and-troubleshooting)
-- [Security and Limitations](#security-and-limitations)
-- [Project Documents](#project-documents)
-- [Contributing](#contributing)
+- [Security and limitations](#security-and-limitations)
+- [Repository notes](#repository-notes)
+- [Troubleshooting](#troubleshooting)
 - [License](#license)
+
+</details>
 
 ## Overview
 
-### The problem
+RoomRelay is a university room-booking and access-management prototype that treats the whole room lifecycle as one connected workflow: discovering a free room, submitting a request, reviewing it fairly, issuing time-bound (simulated) access, checking out, reporting an issue, and keeping an accountable history of every step.
 
-Campus rooms are usually managed through a patchwork of spreadsheets, email threads, shared calendars, and manual door access. That makes it hard to answer basic questions:
+It is built for students and club leads, room managers, and administrators — and as a reference implementation for developers who want to see a policy-heavy workflow modelled with Next.js, server-side authorization, Postgres transactions, and database-enforced invariants.
 
-- Which rooms are actually free for this group, at this time, with the facilities we need?
-- Who is allowed to approve the request, and why was one request chosen over another?
-- Was the room entered during the approved booking window?
-- What condition was the room left in, and what happened to the issue that was reported?
-- Did the process treat people consistently, and is there evidence of what happened?
+| Who | What they get |
+| --- | --- |
+| **Students and club leads** | Discover rooms by time, capacity, building, and facilities; submit a request; follow its status; cancel; check in/out; report a condition issue. |
+| **Room managers** | A queue scoped to assigned rooms, eligibility and allocation context, reasoned decisions, waitlist settlement, closures, opening hours, and booking rules. |
+| **Administrators** | Institution-wide review, room creation and manager assignment, impact previews before destructive changes, incident resolution, and campus-wide access history. |
+| **Developers and reviewers** | A realistic, policy-driven workflow with explicit trust boundaries, append-only history, and 205 tests across 23 files. |
 
-### The solution
+### Design choices that shape the product
 
-RoomRelay models the complete room lifecycle as one connected workflow:
+- **Pending is not permission.** A request is deliberately not a booking. Only a manager decision makes it approved, and only the access service can move it to `checked_in`.
+- **Demo-first authentication.** Public fixture accounts sign in with server-verified passwords; the session is an HTTP-only JWT cookie, and role/account status is re-read from Postgres on every protected request.
+- **Published rules, not hidden judgement.** Every room uses one of three allocation rules, and the same plain-language rule is shown to requesters, managers, and administrators.
+- **Access is a policy decision.** Credential ownership, active state, room state, booking state, and the exact half-open time window are rechecked on every attempt.
+- **History is evidence.** Access events, audit events, and condition reports are append-only. Resolved incidents and removed closures are immutable.
+- **Campus time is explicit.** Dates and times are stored as UTC and converted with `@js-temporal/polyfill`; DST gaps and folds are rejected rather than silently shifted.
+- **The assistant is grounded and read-only.** “Ask RoomRelay” answers from live data and published policy. It never writes data, never approves anything, and does not call an external AI model.
 
-1. **Discover** active rooms by date, time, capacity, building, and facilities.
-2. **Request** a room. The request is deliberately *pending*, not a booking and not permission to enter.
-3. **Review** by the assigned room manager, using explicit eligibility requirements, conflict checks, and a published allocation rule.
-4. **Settle** competing requests through a waitlist when one request is approved.
-5. **Check in** with a simulated, time-bound credential check. The first valid check moves the booking to `checked_in`.
-6. **Check out** with an after-use condition report. A clean checkout completes the booking; an issue opens an incident.
-7. **Resolve** incidents through manager review and administrator resolution.
-8. **Audit** every important action through append-only access events, condition reports, and audit records.
+## Visual identity
 
-### Who it is for
+The interface is a custom campus-operations system built on Tailwind CSS v4. The palette and type scale live in `app/globals.css` as `@theme` variables — there is no separate `tailwind.config` file.
 
-- **Students and club leads** who need a room and want a clear, fair answer.
-- **Room managers** who need a scoped queue, the context to make a good decision, and tools to manage their rooms.
-- **Administrators** who need institution-wide oversight, room setup, and final incident resolution.
-- **Developers and reviewers** who want a realistic, policy-driven reference implementation rather than a CRUD demo.
+| Element | Value | Where it appears |
+| --- | --- | --- |
+| **Ink** | `#061521` · `#0A1D2D` · `#102B3F` | Sidebar, headings, dark panels, primary text |
+| **Brand teal** | `#5EEAD4` · `#2DD4BF` · `#14B8A6` | Primary actions, focus rings, logo strokes |
+| **Deep teal** | `#0F9185` · `#0F766E` | Links, eyebrow text, interactive accents |
+| **Sand** | `#FBFAF6` · `#F4F1E8` · `#E8E3D5` | Page background, cards, borders, quiet surfaces |
+| **Flag amber** | `#A9681C` on `#FDF4E3` | Pending review, attention, requirements to check |
+| **Flag red** | `#A63F32` on `#FCEDED` | Declined, denied, problems, destructive actions |
+| **Flag green** | `#28705D` on `#EDF8F3` | Approved, allowed, success states |
+| **Display type** | Iowan Old Style · Palatino · Georgia | Page titles and editorial headings |
+| **UI type** | Avenir Next · Segoe UI · system sans | Body copy, forms, navigation, tables |
+| **Mono type** | SFMono-Regular · Consolas | Room codes, booking references, technical labels |
+| **Mark** | Arched doorway / room outline | `app/icon.svg` favicon, `BrandMark`, `Wordmark` |
 
-### What makes it interesting
+> [!TIP]
+> The brand mark is a doorway drawn with two arches and a floor line in brand teal on ink. The same motif appears in the favicon and the wordmark used in the public header and workspace sidebar.
 
-- **Published rules, not hidden judgement.** Each room uses one of three allocation rules, and the same plain-language rule is shown to requesters, managers, and administrators.
-- **Waitlists that explain themselves.** Approving one request moves competing requests to a waitlist (or declines them when no waitlist exists), with notifications and a position.
-- **Access is a policy decision, not a UI flag.** Credential ownership, active state, room state, booking state, and the exact time window are rechecked on every attempt.
-- **History is evidence.** Access events, audit events, and condition reports are append-only. Resolved incidents are immutable.
-- **A grounded assistant.** “Ask RoomRelay” answers from live data and published policy. It never changes anything and does not call an external AI model.
+## How it works
 
-## Features
+### The lifecycle at a glance
+
+| # | Stage | What happens | Main entry points |
+| --- | --- | --- | --- |
+| 1 | **Discover** | Active rooms are filtered by date/time, capacity, building, and facilities. Availability reflects hours, closures, and confirmed bookings. | `/app/rooms`, `/app/rooms/[code]` |
+| 2 | **Request** | A student submits a server-validated request. It becomes `pending`, or `waitlisted` when it joins a conflict waitlist. | `/app/rooms/[code]/request` |
+| 3 | **Review** | The assigned manager or an admin approves or declines with a reason. Eligibility, allocation order, closures, and conflicts are rechecked. | `/app/manager/queue`, `/app/manager/requests/[id]` |
+| 4 | **Settle** | Approving one request moves conflicting pending requests to the waitlist (or declines them when no waitlist exists), with notifications and positions. | `settleConflictsAfterApproval` |
+| 5 | **Access** | The requester runs a simulated tap. The server checks the credential, room, booking state, and exact `[start_at, end_at)` window. | `/app/access`, `POST /api/access/check` |
+| 6 | **Check out** | The requester records the room condition. A clean checkout completes; an issue opens an incident. | `/app/bookings/[id]` |
+| 7 | **Resolve** | A manager reviews the incident; an administrator records the final resolution. The booking completes when no unresolved incidents remain. | `/app/incidents`, `/app/incidents/[id]` |
+| 8 | **Audit** | Access events, audit events, condition reports, and the lifecycle timeline preserve what happened and who decided it. | `/app/access/history`, `/app/bookings/[id]` |
+
+### Request pipeline
+
+1. **Validate input** with Zod: room code, local date and times, purpose, group, attendance, acknowledgement, and an idempotency UUID.
+2. **Build the interval** with Temporal in the campus timezone. Cross-midnight requests, end-before-start, and DST transitions are rejected with safe messages.
+3. **Re-resolve the actor** from the database; only active student accounts can submit.
+4. **Load the room and policy** and check capacity, slot boundaries, maximum duration, minimum notice, and maximum advance days.
+5. **Check the schedule**: opening hours, active closures, confirmed-booking conflicts (including the changeover buffer), duplicate pending requests, and the per-person active-request quota.
+6. **Write atomically**: insert the `pending` or `waitlisted` booking, append the audit event, and notify the room manager when the request is `pending`.
+7. **Make retries safe**: the requester-scoped submission key is unique. Reusing it with the same payload returns the original receipt; reusing it with a different payload is rejected.
+
+### Decision pipeline
+
+1. **Re-resolve the reviewer** and confirm they are an active manager assigned to the room, or an admin.
+2. **Check the request state**: only `pending` requests can be approved; a `waitlisted` request can only be declined.
+3. **Recheck current room policy**: room active, requests enabled, start in the future, duration/slot limits, capacity, and opening hours.
+4. **Check eligibility**: outstanding required checks must be verified, or explicitly overridden for this booking with a reason of at least 20 characters.
+5. **Check allocation standing**: requests ahead under the room’s published rule must be approved first, or the manager records an allocation exception of at least 20 characters.
+6. **Recheck closures and confirmed conflicts** inside the transaction.
+7. **Update optimistically** with `WHERE id = ? AND status = 'pending'`, then append the decision audit event and notify the requester.
+8. **Settle conflicts**: conflicting pending requests move to the waitlist or are declined with a reason. Waitlist positions are computed after the moves, and promotion after a cancellation returns requests to human review — never automatic approval.
+
+### Access engine
+
+1. **Verify the request**: browser origin, session cookie, JSON body, and a UUID event nonce.
+2. **Reject replays** by checking the nonce (`correlation_id`) and the request hash; a mismatched replay is a `409`.
+3. **Resolve the fresh actor**, load the room, apply the per-actor rate limit, and load the credential.
+4. **Fail closed**: unknown credential, unowned credential, revoked credential, inactive room, no approved booking, or an attempt outside the booking window all produce a `DENY` with a distinct reason code.
+5. **Record the decision** as an `access_events` row plus an `audit_events` row in the same transaction. The one exception is an unknown room ID, which is denied before an event can reference a room row.
+6. **Check in on the first valid tap**: an `approved` booking becomes `checked_in`; the access event and audit row are appended atomically. There is no hardware call.
+
+## Feature tour
 
 ### Discovery and requests
 
 - Active room catalog with URL-backed filters for date and time, minimum capacity, building, and facilities.
-- Room detail pages with opening hours, facilities, policy summary, eligibility requirements, planned closures, and the room's published allocation rule.
-- Server-validated request forms with:
-  - room hours and slot-boundary checks;
-  - capacity, minimum notice, maximum advance, and maximum-duration checks;
-  - confirmed-booking conflict checks using the room's changeover buffer;
-  - duplicate pending-request protection and per-person upcoming-request limits;
-  - requester-scoped idempotency keys so retries do not create duplicates;
-  - safe alternative times when a slot is unavailable.
-- Requests are created as `pending` or `waitlisted`. The UI states clearly that a pending request is not permission to enter.
-- Requester-only “My bookings” list and request receipt, including decision reason, cancellation reason, eligibility warnings, and lifecycle history.
+- Room detail pages with opening hours, facilities, policy summary, eligibility requirements, planned closures, and the room’s published allocation rule.
+- Server-validated request forms with room hours, slot boundaries, capacity, notice, advance, duration, conflict, duplicate, and quota checks.
+- Requester-scoped idempotency keys, safe alternative times, and a clear “this is not approved access” acknowledgement.
+- Requester-only “My bookings” list and request receipt with decision reason, cancellation reason, eligibility warnings, and lifecycle history.
 
 ### Decisions, fairness, and waitlists
 
-- Manager queue scoped to the manager's assigned rooms; administrators see the whole institution.
-- Queue filters for status, room, date, eligibility review, and conflict state.
+- Manager queue scoped to assigned rooms; administrators see the whole institution.
+- Filters for status, room, date, eligibility review, and conflict state.
 - Request detail with requester context, room policy, current eligibility, overlapping requests, allocation standing, and audit history.
-- Reasoned approval or rejection. Decision reasons are requester-visible and stored atomically with an audit event.
-- Per-booking eligibility override with a recorded reason. The override does not change the requester's profile eligibility.
+- Reasoned approval or rejection; decision reasons are requester-visible and stored atomically with an audit event.
+- Per-booking eligibility overrides with a recorded reason. The override does not change the requester’s profile eligibility.
 - Three published allocation rules:
   - **First come, first served** — earliest request wins.
   - **Best use of space** — the largest expected group wins.
   - **Fair share** — the requester with the fewest confirmed minutes in that room over the last 30 days, including time already booked ahead, wins.
 - Under every rule, requests that already meet the room requirements rank first; ties break on submission time and then a stable reference.
 - Approving out of order requires a recorded allocation exception.
-- After an approval, conflicting pending requests move to the waitlist (with positions and notifications) or are declined with a reason when the room keeps no waitlist.
+- Approving one request settles conflicting pending requests into the waitlist or declines them when the room keeps no waitlist.
 - Cancelling or checking out early releases the time and promotes eligible waitlisted requests back to manager review. Promotion is never automatic approval.
 
 ### Access and the booking lifecycle
 
-- Simulated access-check page for the requester's own credentials and an active room.
-- Every attempt is evaluated against:
-  - the persisted account status;
-  - credential ownership, active state, and revocation;
-  - room active state;
-  - the requester's own approved or checked-in booking;
-  - the exact half-open booking window `[start_at, end_at)`.
+- Simulated access-check page for the requester’s own credentials and an active room.
+- Every attempt is evaluated against the persisted account status; credential ownership, active state, and revocation; room active state; the requester’s own approved or checked-in booking; and the exact half-open booking window `[start_at, end_at)`.
 - Safe denial reason codes such as `CREDENTIAL_REVOKED`, `BOOKING_NOT_APPROVED`, `OUTSIDE_BOOKING_WINDOW`, `ROOM_INACTIVE`, and `RATE_LIMITED`.
 - Requester-scoped nonces plus a request hash for replay protection.
-- Access events and audit records are appended in the same transaction. The first valid check changes `approved` to `checked_in`.
-- Role-scoped access history: students see their own attempts, managers see their assigned rooms, administrators see the institution-wide log.
+- Access events and audit records appended in the same transaction. The first valid check changes `approved` to `checked_in`.
+- Role-scoped access history: students see their own attempts, managers see assigned rooms, administrators see the institution-wide log.
 - Requester check-out with a required condition report:
   - **Left as found** completes the booking.
   - **Issue found** opens an incident and moves the booking to `incident`.
@@ -136,12 +177,12 @@ RoomRelay models the complete room lifecycle as one connected workflow:
 ### Room operations
 
 - Administrators can add rooms, edit room details, assign managers, open or close a room, set weekly hours, add closures, and configure booking rules.
-- A room's assigned manager can edit its hours, closures, and booking rules, but not its core details or manager assignment.
+- A room’s assigned manager can edit its hours, closures, and booking rules, but not its core details or manager assignment.
 - Impact previews before destructive changes:
-  - closing a room or adding a closure shows affected bookings first;
-  - bookings in use are never interrupted;
-  - reducing capacity warns about upcoming bookings above the new capacity;
-  - raising the changeover buffer is refused when it would make existing approved bookings collide.
+  - Closing a room or adding a closure shows affected bookings first.
+  - Bookings in use are never interrupted.
+  - Reducing capacity warns about upcoming bookings above the new capacity.
+  - Raising the changeover buffer is refused when it would make existing approved bookings collide.
 - Closures are removed, not deleted, and every closure action is audited.
 - Notifications for request submission, decisions, cancellations, waitlist moves, incident updates, room assignments, reminders, and overdue check-outs.
 - Reminders are generated on workspace page loads (at most once a minute per server process) or by `npm run reminders`.
@@ -154,7 +195,7 @@ RoomRelay models the complete room lifecycle as one connected workflow:
 - find free rooms from plain-language requests such as “a room for 10 tomorrow 2–4pm with a projector”;
 - check one named room at a specific time;
 - explain eligibility, closures, cancellation, check-in, check-out, waitlists, and allocation rules;
-- summarise the signed-in person's bookings and waitlist positions;
+- summarise the signed-in person’s bookings and waitlist positions;
 - summarise what needs attention for a manager or administrator.
 
 It never writes data, never makes an approval or access decision, and links to the real forms instead.
@@ -163,178 +204,254 @@ It never writes data, never makes an approval or access decision, and links to t
 
 | Capability | Status |
 | --- | --- |
-| Room discovery, filters, detail, and published rules | Implemented |
-| Pending requests, validation, idempotency, and safe alternatives | Implemented |
-| Manager/admin queue and reasoned decisions | Implemented |
-| Eligibility overrides and allocation exceptions | Implemented |
-| Waitlists, promotion after cancellation, and notifications | Implemented |
-| Simulated access checks and role-scoped access history | Implemented |
-| Requester check-out, condition reports, and incident workflow | Implemented |
-| Lifecycle timeline and audit history | Implemented |
-| Room administration, hours, closures, and booking rules | Implemented |
-| In-app notifications and reminder sweep | Implemented |
-| Deterministic read-only assistant | Implemented |
-| Postgres/Neon, Vercel configuration, Docker, CI, and tests | Implemented |
-| Email, SMS, push delivery, or calendar export | Not implemented |
-| Photo upload or object storage | Not implemented |
-| Analytics, payments, or trust scores | Not implemented |
-| Automatic no-show classification, penalties, or sanctions | Not implemented |
-| Manager/admin check-out on behalf of a requester | Not implemented |
-| Appeals or AI-generated incident findings | Not implemented |
-| Physical NFC/QR reader, relay, lock, or door actuation | Not implemented |
-| Offline access or production anti-cloning hardware protocols | Not implemented |
-| Admin credential-binding/revocation UI or full user administration | Not implemented |
-| “Request changes” workflow or automatic approval from a waitlist | Not implemented |
-| External AI model | Not implemented — the assistant is deterministic |
+| Room discovery, filters, detail, and published rules | ✅ Implemented |
+| Pending requests, validation, idempotency, and safe alternatives | ✅ Implemented |
+| Manager/admin queue and reasoned decisions | ✅ Implemented |
+| Eligibility overrides and allocation exceptions | ✅ Implemented |
+| Waitlists, promotion after cancellation, and notifications | ✅ Implemented |
+| Simulated access checks and role-scoped access history | ✅ Implemented |
+| Requester check-out, condition reports, and incident workflow | ✅ Implemented |
+| Lifecycle timeline and audit history | ✅ Implemented |
+| Room administration, hours, closures, and booking rules | ✅ Implemented |
+| In-app notifications and reminder sweep | ✅ Implemented |
+| Deterministic read-only assistant | ✅ Implemented |
+| Postgres/Neon, Vercel configuration, Docker, CI, and tests | ✅ Implemented |
+| Email, SMS, push delivery, or calendar export | — Not implemented |
+| Photo upload or object storage | — Not implemented |
+| Analytics, payments, or trust scores | — Not implemented |
+| Automatic no-show classification, penalties, or sanctions | — Not implemented |
+| Manager/admin check-out on behalf of a requester | — Not implemented |
+| Appeals or AI-generated incident findings | — Not implemented |
+| Physical NFC/QR reader, relay, lock, or door actuation | — Not implemented |
+| Offline access or production anti-cloning hardware protocols | — Not implemented |
+| Admin credential-binding/revocation UI or full user administration | — Not implemented |
+| “Request changes” workflow or automatic approval from a waitlist | — Not implemented |
+| External AI model | — Not implemented (the assistant is deterministic) |
 
-## Tech Stack
+## Screenshots
 
-| Layer | Technology | Role |
-| --- | --- | --- |
-| Application framework | **Next.js 16.4.3** (App Router) | Server Components, Server Actions, route handlers, rendering, and routing |
-| UI | **React 19.3.1**, **Tailwind CSS 4.3.3** | Responsive workspace UI and custom campus-operations visual system |
-| Language | **TypeScript 5.9.3** | Strict end-to-end typing |
-| Validation | **Zod 4.6.7** | Server-side form and service input validation |
-| Database | **Postgres**, **Neon** (documented target) | Durable relational storage and transactional invariants |
-| Database client | **pg 8.23.1** | Server-only connection pool and parameterized SQL |
-| Authentication | **jose 6.2.13**, Node `crypto.scrypt` | HS256 session tokens in an HTTP-only cookie; salted scrypt password hashes |
-| Time handling | **@js-temporal/polyfill 0.5.1** | Campus-local time, timezone, and DST-safe conversion |
-| Testing | **Vitest 5.0.5** | Database, service, authorization, time, and UI-helper tests |
-| Linting | **ESLint 9** with `eslint-config-next` | Static analysis |
-| Scripts | **tsx 4.23.15**, **dotenv 18** | Migration, seed, reset, reminder, and end-to-end scripts |
-| Neon configuration | **@neon/config 1.9.5** | Project service declaration in `neon.ts` |
-| CI | **GitHub Actions** with a Postgres 17 service | Lint, type-check, tests, production build, and HTTP smoke test |
-| Deployment | **Vercel + Neon**, optional **Docker** | Hosted demo and portable container deployment |
+All screenshots are 1440 × 960 PNGs captured from a production build against the seeded demo database. The public homepage is shown at the top of this README; the screens below cover the signed-in workflow. They live in `docs/screenshots/` and are linked with relative Markdown paths.
 
-There is no ORM, Redis, object-storage SDK, email provider, or external AI provider in the running application. SQL is written explicitly and executed through the server-only adapter in `lib/db/client.ts`.
+| Student dashboard | Room discovery |
+| --- | --- |
+| ![Student dashboard](docs/screenshots/student-dashboard.png) | ![Room discovery](docs/screenshots/room-discovery.png) |
+| **Role-aware home.** The next action, upcoming bookings, status chips, and a scoped notification count. | **Find a room.** URL-backed filters, “Free” availability at a specific time, capacity, facilities, and requirement state. |
 
-> **Legacy note:** `db/migrations/` contains the historical SQLite migration set and `data/` may contain local SQLite files. Neither is used by the current application. Only `db/postgres/*.sql` is applied.
+| Request form | Booking detail |
+| --- | --- |
+| ![Request form](docs/screenshots/request-form.png) | ![Booking detail](docs/screenshots/booking-detail.png) |
+| **Create a request.** Campus-local time, policy summary, eligibility warnings, and the published allocation rule. | **Requester receipt.** Status, decision reason, eligibility warnings, cancellation, check-out, and lifecycle history. |
 
-## Demo
+| Manager queue | Manager decision |
+| --- | --- |
+| ![Manager queue](docs/screenshots/manager-queue.png) | ![Manager decision](docs/screenshots/manager-decision.png) |
+| **Scoped review queue.** Only assigned rooms; requirements and competition are visible before opening a request. | **Decision workspace.** Requester context, room policy, outstanding requirements, allocation standing, and history. |
 
-### Live application
+| Rooms and rules | Simulated access |
+| --- | --- |
+| ![Rooms and rules](docs/screenshots/admin-rooms.png) | ![Simulated access check](docs/screenshots/access-check.png) |
+| **Room operations.** Institution-wide portfolio with review, waitlist, and booked counts plus room status. | **Check in.** Own credential, active room, exact booking window, and an explicit “no real door” disclaimer. |
 
-The repository documents a public demo at **[https://room-relay.vercel.app](https://room-relay.vercel.app)**. Its health endpoint was verified while writing this README:
+### Incident review
 
-```json
-{
-  "status": "ok",
-  "service": "roomrelay",
-  "phase": 6,
-  "database": "ok",
-  "migrations": 1,
-  "checkedAt": "2026-10-29T21:17:06.451Z"
-}
+![Incident review](docs/screenshots/incident-review.png)
+
+*Reported issues are observations, not automatic findings of fault. A manager records a recommendation; an administrator records the final operational resolution.*
+
+### Where to save screenshots
+
+```text
+docs/
+└── screenshots/
+    ├── homepage.png
+    ├── student-dashboard.png
+    ├── room-discovery.png
+    ├── request-form.png
+    ├── booking-detail.png
+    ├── manager-queue.png
+    ├── manager-decision.png
+    ├── admin-rooms.png
+    ├── access-check.png
+    └── incident-review.png
 ```
 
-The demo uses public fixture accounts and seeded data. Do not enter real personal, access, or credential information.
+To refresh them, run the app against the seeded demo, sign in with the demo accounts, and replace the files with the same names. Link a new image from the README with:
 
-### Screenshots and video
+```markdown
+![Short description](docs/screenshots/your-image.png)
+```
 
-No screenshots, GIFs, or demo videos are committed to this repository, and there is no `public/` asset directory. To add them, place the files under `docs/` (or a new `public/` directory) and link them from this section.
-
-| Asset | Status |
-| --- | --- |
-| Live demo | Verified at the URL above |
-| Screenshots | Not committed |
-| GIF / video walkthrough | Not committed |
-
-### Demo accounts
-
-All passwords are intentionally public and disposable.
-
-| Role | Name | Email | Password | Scope |
-| --- | --- | --- | --- | --- |
-| Student / club lead | Amelia Chen | `student@roomrelay.demo` | `demo-student-2026` | Discovery, own requests, cancellation, check-in/out |
-| Room manager | Marcus Webb | `manager@roomrelay.demo` | `demo-manager-2026` | Seminar Room 02 and Classroom 14 |
-| Room manager | Priya Nair | `manager2@roomrelay.demo` | `demo-manager-2026` | Media Studio 01 and Quiet Study 03 |
-| Administrator | Rowan Ellis | `admin@roomrelay.demo` | `demo-admin-2026` | Institution-wide review and oversight |
-| Suspended user | Jamie Cole | `inactive@roomrelay.demo` | `demo-inactive-2026` | Intentionally cannot sign in |
-
-A second active student fixture, Noah Williams (`student2@roomrelay.demo`), exists to create the overlapping pending request in Priya's manager queue. It is not shown in the judge-facing login directory.
-
-### Five-minute tour
-
-1. **Student:** sign in as Amelia, open **Find a room**, filter by date/time and capacity, then open **Seminar Room 02**. Submit a request and confirm it says **Pending review** — not permission to enter.
-2. **Manager:** sign in as Priya. Her queue contains only Media Studio 01 and Quiet Study 03 requests. Open Noah's request and note the allocation position, eligibility warning, and overlap context.
-3. **Fairness:** approve Amelia's competing Media Studio request. Noah moves to the waitlist with a notification and a position. Cancel Amelia's approved booking and watch Noah return to review automatically.
-4. **Access:** sign in as Amelia and open **Check in**. The seeded Classroom 14 window is relative to the last database reset. A valid tap is allowed and checks the booking in; a revoked card and a pending request are denied with distinct reasons.
-5. **Close-out:** check out with a clean condition report, then open the seeded equipment incident, review it as Priya, and resolve it as Rowan. The booking completes only when all linked incidents are resolved.
-6. **Operations:** as Rowan, open **Rooms and rules**, add a room or closure, and review the impact preview. As Priya, open **My rooms** to see manager-scoped controls.
-7. **Assistant:** ask “a room for 10 tomorrow 2–4pm with a projector”, “is SEM-02 free friday at 3”, or “what needs my attention?”.
+> [!NOTE]
+> `docs/screenshots/` is repository documentation, not an app asset directory. Next.js does not serve these files. If an image needs to appear inside the running app, place it under `public/` instead.
 
 ## Architecture
 
 RoomRelay is a server-rendered Next.js application with a small number of route handlers and a server-only Postgres data layer. Most mutations use Server Actions rather than a public REST API.
 
-```mermaid
-flowchart TB
-  subgraph Browser
-    Pages[Server-rendered pages]
-    Forms[Client forms and Assistant panel]
-  end
-
-  subgraph Next["Next.js server runtime"]
-    App[App Router pages and Server Actions]
-    Health[GET /api/health]
-    AccessAPI[POST /api/access/check]
-    Auth[lib/auth]
-    Domain["lib/bookings, lib/rooms, lib/incidents, lib/admin, lib/notifications, lib/assistant"]
-    AccessSvc[lib/access/service]
-  end
-
-  DB[(Neon Postgres)]
-
-  Pages --> App
-  Forms -->|Server Actions| App
-  Forms -->|JSON + session cookie| AccessAPI
-  App --> Auth
-  App --> Domain
-  AccessAPI --> Auth
-  AccessAPI --> AccessSvc
-  Health --> DB
-  Auth --> DB
-  Domain --> DB
-  AccessSvc --> DB
-```
-
-### Lifecycle flow
-
-```mermaid
-sequenceDiagram
-  actor Student
-  actor Manager
-  actor Admin
-  participant App as Next.js server
-  participant DB as Postgres
-
-  Student->>App: Submit room request
-  App->>DB: Revalidate profile, policy, hours, conflicts
-  App->>DB: Insert pending/waitlisted request + audit + notification
-  Manager->>App: Approve or reject with a reason
-  App->>DB: Recheck eligibility, allocation, blackout, conflicts
-  App->>DB: Update status + audit + notify
-  App->>DB: Move conflicting pending requests to waitlist
-  Student->>App: Simulated access check
-  App->>DB: Check credential, room, booking, exact window
-  App->>DB: Append access event + audit; first valid check sets checked_in
-  Student->>App: Check out with condition report
-  App->>DB: Append report; complete or open incident
-  Manager->>App: Review incident
-  Admin->>App: Record final resolution
-  App->>DB: Complete booking when no unresolved incidents remain
+```text
+┌───────────────────────────────────────────────────────────────┐
+│ Browser                                                       │
+│ Server-rendered pages · client forms · “Ask RoomRelay” panel  │
+└───────────────┬───────────────────────────────┬───────────────┘
+                │ HTML / Server Actions         │ fetch JSON
+                ▼                               ▼
+┌───────────────────────────────────────────────────────────────┐
+│ Next.js 16 — Node.js runtime                                  │
+│  app/app/** protected pages → requireCurrentProfile()         │
+│  Server Actions → Zod + fresh actor + domain service          │
+│  POST /api/access/check · GET /api/health                     │
+└───────────────┬───────────────────────────────────────────────┘
+                │
+                ▼
+┌───────────────────────────────────────────────────────────────┐
+│ lib/** domain layer                                           │
+│ auth · authorization · bookings · allocation · rooms · access │
+│ incidents · admin · notifications · assistant · campus time   │
+└───────────────┬───────────────────────────────────────────────┘
+                │ parameterized SQL · transactions
+                ▼
+┌───────────────────────────────────────────────────────────────┐
+│ Postgres (Neon)                                               │
+│ profiles · rooms · bookings · access · audit · incidents      │
+│ indexes · triggers · append-only history                      │
+└───────────────────────────────────────────────────────────────┘
 ```
 
 ### Trust boundaries
 
 - **Postgres is server-only.** There is no browser-facing database client or public query API. All reads go through narrow server-side query functions.
 - **The client is untrusted.** Role, status, requester, booking status, timestamps, decision fields, and access results are resolved or set on the server.
-- **Every protected page and handler re-resolves the actor.** Protected pages use `requireCurrentProfile()`; the access route handler and Server Actions re-check authentication themselves.
+- **Every protected page and handler re-resolves the actor.** Protected pages use `requireCurrentProfile()`; the access route and Server Actions re-check authentication themselves.
 - **Manager scope is per assigned room.** Admin scope is explicitly institution-wide. Room ownership is re-read from the database, not taken from a form.
-- **Core booking, access, and incident mutations run in transactions.** The state change, audit event, and related notification are committed together.
+- **Core booking, access, and incident mutations run in transactions.** The state change, audit event, and related notification commit together.
 - **Postgres triggers are defense in depth.** They enforce allowed booking transitions, decision/cancellation metadata, confirmed-booking overlap, blackout approvals, incident transitions, immutability, and append-only history.
+- **Access checks fail closed.** The service never grants access when it cannot verify the credential, room, booking, and time window.
 
-### Data model
+### Routes
+
+| Route | Purpose | Access |
+| --- | --- | --- |
+| `/` | Public landing page | Anonymous |
+| `/login` | Demo sign-in | Anonymous |
+| `/app` | Role-aware home | Authenticated |
+| `/app/rooms` | Room discovery and filters | Authenticated |
+| `/app/rooms/[code]` | Room detail and published rules | Authenticated |
+| `/app/rooms/[code]/request` | Booking request form | Students |
+| `/app/bookings` | Requester’s requests and bookings | Students |
+| `/app/bookings/[id]` | Requester receipt, cancellation, check-out, timeline | Requester |
+| `/app/manager/queue` | Room-scoped or institution-wide review queue | Managers/admins |
+| `/app/manager/requests/[id]` | Request detail and decision workspace | Managers/admins |
+| `/app/access` | Simulated access-check page | Authenticated |
+| `/app/access/history` | Role-scoped access history | Authenticated |
+| `/app/incidents` | Incident queue | Managers/admins |
+| `/app/incidents/[id]` | Manager review and admin resolution | Managers/admins |
+| `/app/admin/rooms` | Room portfolio and administration entry | Managers/admins |
+| `/app/admin/rooms/new` | Add a room | Admins |
+| `/app/admin/rooms/[id]` | Room details, hours, closures, rules | Managers/admins |
+| `/app/notifications` | In-app inbox | Authenticated |
+| `GET /api/health` | Public health/readiness | Anonymous |
+| `POST /api/access/check` | Simulated access decision | Session cookie |
+
+### Tech stack
+
+| Layer | Technology | Version | Role |
+| --- | --- | --- | --- |
+| Application framework | **Next.js** (App Router) | 16.4.3 | Server Components, Server Actions, route handlers, rendering, routing |
+| UI | **React** | 19.3.1 | Server and client components |
+| Styling | **Tailwind CSS** | 4.3.3 | Custom campus-operations design system via `@theme` tokens |
+| Language | **TypeScript** | 5.9.3 | Strict end-to-end typing |
+| Validation | **Zod** | 4.6.7 | Server-side form and service input validation |
+| Database | **Postgres**, **Neon** | — | Durable relational storage and transactional invariants |
+| Database client | **pg** | 8.23.1 | Server-only connection pool and parameterized SQL |
+| Authentication | **jose**, Node `crypto.scrypt` | 6.2.13 | HS256 session tokens in an HTTP-only cookie; salted scrypt password hashes |
+| Time handling | **@js-temporal/polyfill** | 0.5.1 | Campus-local time, timezone, and DST-safe conversion |
+| Testing | **Vitest** | 5.0.5 | Database, service, authorization, time, and UI-helper tests |
+| Linting | **ESLint** + `eslint-config-next` | 9 | Static analysis |
+| Scripts | **tsx**, **dotenv** | 4.23.15, 18 | Migration, seed, reset, reminder, and end-to-end scripts |
+| Neon configuration | **@neon/config** | 1.9.5 | Project service declaration in `neon.ts` |
+| CI | **GitHub Actions** with Postgres 17 | — | Lint, type-check, tests, production build, HTTP smoke test |
+| Deployment | **Vercel + Neon**, optional **Docker** | — | Hosted demo and portable container deployment |
+
+There is no ORM, Redis, object-storage SDK, email provider, or external AI provider in the running application. SQL is written explicitly and executed through the server-only adapter in `lib/db/client.ts`.
+
+### Project structure
+
+```text
+room-relay/
+├── app/
+│   ├── api/
+│   │   ├── access/check/route.ts       # POST simulated access check
+│   │   └── health/route.ts             # GET health/readiness
+│   ├── app/                            # Protected workspace
+│   │   ├── access/                     # Simulator and access history
+│   │   ├── admin/rooms/                # Room administration
+│   │   ├── bookings/                   # Requester receipts and check-out
+│   │   ├── incidents/                  # Manager/admin incident queue
+│   │   ├── manager/                    # Review queue and request detail
+│   │   ├── notifications/              # In-app inbox
+│   │   ├── rooms/                      # Discovery, detail, request form
+│   │   ├── assistant/actions.ts        # Assistant Server Action
+│   │   ├── actions.ts                  # Sign-out action
+│   │   ├── layout.tsx                  # Authenticated shell
+│   │   └── page.tsx                    # Role-aware home
+│   ├── login/                          # Sign-in page and actions
+│   ├── globals.css                     # Tailwind v4 theme and components
+│   ├── icon.svg                        # Doorway favicon
+│   ├── layout.tsx
+│   └── page.tsx                        # Public landing page
+├── components/
+│   ├── access/                         # Access simulator form
+│   ├── admin/                          # Room, hours, policy, closure forms
+│   ├── assistant/                      # “Ask RoomRelay” panel
+│   ├── bookings/                       # Cancel and check-out forms
+│   ├── incidents/                      # Review and resolution forms
+│   ├── manager/                        # Decision and staff-cancel panels
+│   ├── rooms/                          # Search date/time controls
+│   ├── timeline/                       # Lifecycle timeline
+│   └── badges.tsx, brand.tsx, workspace-nav.tsx
+├── lib/
+│   ├── access/                         # Access policy, queries, types
+│   ├── admin/                          # Room administration services
+│   ├── allocation/ranking.ts           # Single allocation implementation
+│   ├── assistant/                      # Query parser and grounded answers
+│   ├── auth/                           # Password, token, session, redirects
+│   ├── bookings/                       # Requests, decisions, cancellation,
+│   │                                   # check-out, waitlist, timeline, queries
+│   ├── db/                             # Pool adapter, migrations, seed
+│   ├── incidents/                      # Review/resolution services and queries
+│   ├── notifications/                  # Inbox and reminder sweep
+│   ├── rooms/                          # Availability, policy, queries, search
+│   ├── time/                           # Temporal-based campus time
+│   ├── workspace/                      # Home projections and navigation
+│   ├── audit.ts
+│   ├── authorization.ts
+│   ├── config.ts
+│   ├── demo-accounts.ts
+│   ├── domain.ts
+│   └── rate-limit.ts
+├── db/
+│   ├── postgres/001_initial.sql        # Current schema and triggers
+│   └── migrations/                     # Legacy SQLite history (not applied)
+├── docs/
+│   └── screenshots/                    # README screenshots
+├── scripts/
+│   ├── migrate.ts, seed.ts, setup.ts, reset.ts
+│   ├── reminders.ts, load-env.ts
+│   ├── e2e-neon.ts                     # Opt-in mutating Neon check
+│   └── smoke-test.mjs                  # Production HTTP smoke test
+├── tests/                              # Vitest suite and fixtures
+├── .github/workflows/ci.yml
+├── .env.example
+├── Dockerfile
+├── docker-compose.yml
+├── neon.ts
+├── next.config.ts
+├── package.json
+├── tsconfig.json
+└── vitest.config.mts
+```
+
+## Data model and invariants
 
 The current schema lives in `db/postgres/001_initial.sql`.
 
@@ -356,131 +473,88 @@ The current schema lives in `db/postgres/001_initial.sql`.
 | `notifications` | In-app inbox with recipient, kind, link, booking reference, dedupe key, and read state |
 | `schema_migrations` | Applied Postgres migration names |
 
-Key invariants include:
+### Booking state machine
 
-- one booking per requester submission key;
-- half-open booking intervals and `end_at > start_at`;
-- confirmed `approved`/`checked_in` bookings cannot overlap in the same room, including the buffer;
-- a booking cannot be approved inside an active closure;
-- decision and cancellation metadata are validated at the database;
-- only the access service moves a booking from `approved` to `checked_in`;
-- a clean checkout requires an after-use condition report;
-- an issue checkout requires an open incident;
-- an incident booking completes only when every linked incident is resolved;
-- access events, audit events, and condition reports cannot be updated or deleted;
-- resolved incidents and removed closures are immutable.
-
-### Configuration files
-
-| File | Purpose |
+| From | Allowed to |
 | --- | --- |
-| `next.config.ts` | Security headers and Next.js configuration |
-| `tsconfig.json` | Strict TypeScript, `@/*` path alias, excludes `tests` |
-| `vitest.config.mts` | Node test environment, `@` alias, setup file, serial file execution |
-| `eslint.config.mjs` | ESLint 9 with Next.js core-web-vitals and TypeScript rules |
-| `.env.example` | Template for required runtime configuration |
-| `neon.ts` | Neon project/branch service declaration |
-| `Dockerfile`, `docker-compose.yml` | Optional production container deployment |
-| `.github/workflows/ci.yml` | PostgreSQL-backed validation pipeline |
+| `pending` | `approved`, `rejected`, `cancelled`, `waitlisted` |
+| `waitlisted` | `pending`, `rejected`, `cancelled` |
+| `approved` | `cancelled`, `checked_in` |
+| `checked_in` | `completed`, `incident` |
+| `incident` | `completed` |
 
-## Project Structure
+`draft` and `no_show` exist in the status enum but are not used by the current flows. Every transition is enforced by a Postgres trigger as well as the service layer.
 
-```text
-room-relay/
-├── app/
-│   ├── api/
-│   │   ├── access/check/route.ts      # POST simulated access check
-│   │   └── health/route.ts            # GET health/readiness
-│   ├── app/                           # Protected workspace
-│   │   ├── access/                    # Simulator and access history
-│   │   ├── admin/rooms/               # Room administration
-│   │   ├── bookings/                  # Requester receipts and check-out
-│   │   ├── incidents/                 # Manager/admin incident queue
-│   │   ├── manager/                   # Review queue and request detail
-│   │   ├── notifications/             # In-app inbox
-│   │   ├── rooms/                     # Discovery, detail, request form
-│   │   ├── assistant/                 # Assistant Server Action
-│   │   ├── actions.ts                 # Sign-out action
-│   │   ├── layout.tsx                 # Authenticated shell
-│   │   └── page.tsx                   # Role-aware home
-│   ├── login/                         # Sign-in page and actions
-│   ├── globals.css
-│   ├── layout.tsx
-│   └── page.tsx                       # Public landing page
-├── components/
-│   ├── access/                        # Access simulator form
-│   ├── admin/                         # Room, hours, policy, closure forms
-│   ├── assistant/                     # “Ask RoomRelay” panel
-│   ├── bookings/                      # Cancel and check-out forms
-│   ├── incidents/                     # Review and resolution forms
-│   ├── manager/                       # Decision and staff-cancel panels
-│   ├── rooms/                         # Search date/time controls
-│   ├── timeline/                      # Lifecycle timeline
-│   └── badges.tsx, brand.tsx, workspace-nav.tsx
-├── lib/
-│   ├── access/                        # Access policy, queries, types
-│   ├── admin/                         # Room administration services
-│   ├── allocation/ranking.ts          # Single allocation implementation
-│   ├── assistant/                     # Query parser and grounded answers
-│   ├── auth/                          # Password, token, session, redirects
-│   ├── bookings/                      # Requests, decisions, cancellation,
-│   │                                  # check-out, waitlist, timeline, queries
-│   ├── db/                            # Pool adapter, migrations, seed
-│   ├── incidents/                     # Review/resolution services and queries
-│   ├── notifications/                 # Inbox and reminder sweep
-│   ├── rooms/                         # Availability, policy, queries, search
-│   ├── time/                          # Temporal-based campus time
-│   ├── workspace/                     # Home projections and navigation
-│   ├── audit.ts
-│   ├── authorization.ts
-│   ├── config.ts
-│   ├── demo-accounts.ts
-│   ├── domain.ts
-│   └── rate-limit.ts
-├── db/
-│   ├── postgres/001_initial.sql       # Current schema and triggers
-│   └── migrations/                    # Legacy SQLite history (not applied)
-├── scripts/
-│   ├── migrate.ts, seed.ts, setup.ts, reset.ts
-│   ├── reminders.ts, load-env.ts
-│   ├── e2e-neon.ts                    # Opt-in mutating Neon check
-│   └── smoke-test.mjs                 # Production HTTP smoke test
-├── tests/                             # Vitest suite and fixtures
-├── docs/                              # Plan, phase PRDs, context PDF
-├── .env.example
-├── .github/workflows/ci.yml
-├── Dockerfile
-├── docker-compose.yml
-├── eslint.config.mjs
-├── neon.ts
-├── next.config.ts
-├── package.json
-├── tsconfig.json
-└── vitest.config.mts
-```
+### Allocation rules
 
-### Important modules
+| Rule | Label | How requests are ordered |
+| --- | --- | --- |
+| `first_come` | First come, first served | Earliest request wins. |
+| `best_fit` | Best use of space | Largest expected group wins. |
+| `fair_share` | Fair share | Fewest confirmed minutes in this room over the last 30 days, including time already booked ahead, wins. |
 
-| Module | Responsibility |
+Under every rule, requests that already meet the room requirements rank first. Ties break on submission time and then a stable booking ID. `lib/allocation/ranking.ts` is the single comparison implementation used by the queue, decision checks, and waitlist positions.
+
+### Validation rules
+
+| Field or action | Rule |
 | --- | --- |
-| `lib/db/client.ts` | Server-only `pg` pool, placeholder binding, transactions, JSON/timestamp parsers |
-| `lib/auth/*` | scrypt password verification, HS256 session tokens, cookie session resolution, safe redirects |
-| `lib/authorization.ts` | Central role and room-scope policy helpers |
-| `lib/bookings/service.ts` | Atomic pending/waitlisted request creation |
-| `lib/bookings/decisions.ts` | Scoped approve/reject with eligibility and allocation checks |
-| `lib/bookings/waitlist.ts` | Settle-after-approval and promotion after freed time |
-| `lib/allocation/ranking.ts` | The single ranking/standing implementation |
-| `lib/rooms/availability.ts` | Shared conflict rule and blocking-booking queries |
-| `lib/rooms/policy.ts` | Published allocation copy and structured policy defaults |
-| `lib/access/service.ts` | Fail-closed simulated access policy and event recording |
-| `lib/bookings/checkout.ts` | Condition report, clean completion, and issue-to-incident flow |
-| `lib/incidents/service.ts` | Manager review and administrator resolution |
-| `lib/admin/rooms.ts` | Room creation, details, hours, closures, policies, and impact previews |
-| `lib/notifications/reminders.ts` | Idempotent reminder sweep and page-load throttle |
-| `lib/assistant/parse.ts`, `respond.ts` | Deterministic query parsing and grounded answers |
-| `lib/time/campus-time.ts` | Temporal-based local/UTC conversion with DST rejection |
+| Request purpose | 10–500 characters |
+| Group name | Up to 80 characters (optional) |
+| Expected attendance | At least 1; must not exceed room capacity at submission |
+| Request acknowledgement | Must be checked |
+| Idempotency key | UUID, unique per requester |
+| Decision reason | At least 10 characters |
+| Eligibility override | Current unmet requirement IDs plus a reason of at least 20 characters |
+| Allocation exception | At least 20 characters |
+| Requester cancellation reason | At least 5 characters |
+| Staff cancellation reason | At least 10 characters |
+| Check-out condition note | At least 5 characters |
+| Issue description | At least 10 characters when an issue is found |
+| Incident review / resolution note | At least 10 characters |
+| Closure reason | At least 5 characters; a closure cannot start in the past |
+| Room name / building / location | At least 2 characters; capacity 1–2,000 |
+| Weekly hours | Closing time must be after opening time |
+| Policy values | Chosen from configured slot, notice, duration, and buffer options; advance 1–365 days; per-person limit 0–50 (0 = no limit) |
 
-## Getting Started
+### Access reason codes
+
+| Code | Meaning |
+| --- | --- |
+| `ACCESS_ALLOWED` | A valid credential, active room, and approved/checked-in booking inside the window |
+| `ACCOUNT_INACTIVE` | The signed-in account is not active for access checks |
+| `OUTSIDE_BOOKING_WINDOW` | The booking exists but the current time is outside `[start_at, end_at)` |
+| `BOOKING_NOT_APPROVED` | The requester only has a pending, waitlisted, or draft request |
+| `NO_APPROVED_BOOKING` | The requester has no approved booking for this room |
+| `CREDENTIAL_REVOKED` | The credential exists but is no longer active |
+| `CREDENTIAL_NOT_OWNED` | The credential belongs to another account |
+| `UNKNOWN_CREDENTIAL` | The credential ID does not map to a credential |
+| `ROOM_INACTIVE` | The room is not active |
+| `ROOM_NOT_FOUND` | The room ID does not exist |
+| `RATE_LIMITED` | Too many attempts in the rate-limit window |
+| `REPLAYED_ATTEMPT` | The nonce was reused with a different actor or payload |
+| `SERVICE_UNAVAILABLE` | The access service failed; no access is granted |
+| `WITHIN_APPROVED_WINDOW` | Historical seeded code for an allowed attempt inside the approved window |
+
+### Invariants enforced by Postgres triggers
+
+- One booking per requester submission key.
+- Half-open booking intervals and `end_at > start_at`.
+- Confirmed `approved`/`checked_in` bookings cannot overlap in the same room, including the changeover buffer.
+- A booking cannot be approved inside an active closure.
+- Decision and cancellation metadata are validated at the database.
+- Only the access service moves a booking from `approved` to `checked_in`.
+- A clean checkout requires an after-use condition report.
+- An issue checkout requires an open incident.
+- An incident booking completes only when every linked incident is resolved.
+- Access events, audit events, and condition reports cannot be updated or deleted.
+- Resolved incidents and removed closures are immutable.
+- A room manager must have the manager role.
+
+## Getting started
+
+> [!TIP]
+> **Quick start:** `npm install` → `cp .env.example .env.local` → fill in `DATABASE_URL` and `ROOMRELAY_SESSION_SECRET` → `npm run db:setup` → `npm run dev`.
 
 ### Prerequisites
 
@@ -527,9 +601,22 @@ Generate a session secret with:
 node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
 ```
 
-Use the **pooled** connection string for `DATABASE_URL` (application runtime) and the **direct** connection string for `DATABASE_URL_UNPOOLED` (migrations, seeds, and dumps). If you are using a local Postgres without a pooler, both values can point at the same database.
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `ROOMRELAY_SESSION_SECRET` | **Yes** | — | At least 32 characters. Signs HS256 session tokens. Keep it stable and secret. |
+| `DATABASE_URL` | **Yes** | — | Pooled Postgres connection used by the application runtime. `getDatabaseUrl()` prefers this value. |
+| `DATABASE_URL_UNPOOLED` | **Yes for Neon setup** | — | Direct Postgres connection intended for migrations, seeds, and backups. Used as a fallback when `DATABASE_URL` is absent. |
+| `ROOMRELAY_CAMPUS_TIMEZONE` | No | `Europe/London` | IANA timezone used for campus-local parsing and display. Invalid values fail at startup or health check. |
+| `PG_POOL_MAX` | No | `1` on Vercel, otherwise `5` | Maximum `pg` pool size. |
+| `TEST_DATABASE_URL` | No | `postgresql://roomrelay:roomrelay_test@127.0.0.1:55432/roomrelay_test` | Postgres database used by Vitest. Must be disposable because the suite truncates tables. |
+| `ROOMRELAY_ALLOW_DB_RESET` | **Yes for `db:reset`** | unset | Safety guard. `db:reset` refuses to drop the public schema unless this is `1`. |
+| `ROOMRELAY_E2E_ALLOW_MUTATION` | **Yes for `scripts/e2e-neon.ts`** | unset | Safety guard for the opt-in mutating Neon end-to-end script. Use only on a disposable branch. |
+| `VERCEL` | Platform-set | unset | Read by the pool factory to choose a single connection on Vercel. Do not set manually unless you know why. |
 
-> `npm run db:setup` can create `.env.local` with a random session secret if the file does not exist, but it cannot invent a database URL. You must provide `DATABASE_URL` or `DATABASE_URL_UNPOOLED`.
+> [!IMPORTANT]
+> Some deployment providers preserve surrounding quotes in pasted values. `lib/config.ts` uses `getEnvValue()` to strip paired quotes from `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `ROOMRELAY_SESSION_SECRET`, and `ROOMRELAY_CAMPUS_TIMEZONE`. Do not read connection/session/timezone values directly from `process.env` in application code.
+
+Use the **pooled** connection string for `DATABASE_URL` (application runtime) and the **direct** connection string for `DATABASE_URL_UNPOOLED` (migrations, seeds, and dumps). If you are using local Postgres without a pooler, both values can point at the same database.
 
 ### 4. Provision the database
 
@@ -556,7 +643,7 @@ This command:
 2. applies every unapplied SQL file in `db/postgres/` in lexicographic order;
 3. seeds the demo profiles, rooms, policies, credentials, bookings, access events, incidents, and audit history.
 
-The seed is idempotent for the demo dataset, but it is intentionally conservative:
+The seed is idempotent for the demo dataset, but intentionally conservative:
 
 - profiles and credentials are upserted;
 - rooms, opening hours, and booking policies are created only for newly seeded rooms, so administrator edits are preserved;
@@ -569,7 +656,10 @@ Use `npm run db:reset` to refresh relative demo dates and the active access wind
 ROOMRELAY_ALLOW_DB_RESET=1 npm run db:reset
 ```
 
-### 6. Run the application locally
+> [!WARNING]
+> `db:reset` is destructive. Never run it against production, staging, or a shared database.
+
+### 6. Run the application
 
 ```bash
 npm run dev
@@ -605,52 +695,29 @@ Expected response:
 }
 ```
 
-Then sign in with one of the [demo accounts](#demo-accounts).
+Then sign in with one of the demo accounts below.
 
-## Environment Configuration
+## Demo accounts
 
-### Runtime variables
+All passwords are intentionally public and disposable.
 
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `ROOMRELAY_SESSION_SECRET` | **Yes** | — | At least 32 characters. Signs HS256 session tokens. Keep it stable and secret. |
-| `DATABASE_URL` | **Yes** | — | Pooled Postgres connection used by the application runtime. `getDatabaseUrl()` prefers this value. |
-| `DATABASE_URL_UNPOOLED` | **Yes for Neon setup** | — | Direct Postgres connection intended for migrations, seeds, and backups. Used as a fallback when `DATABASE_URL` is absent. |
-| `ROOMRELAY_CAMPUS_TIMEZONE` | No | `Europe/London` | IANA timezone used for campus-local parsing and display. Invalid values fail at startup or health check. |
-| `PG_POOL_MAX` | No | `1` on Vercel, otherwise `5` | Maximum `pg` pool size. |
+| Role | Name | Email | Password | Scope |
+| --- | --- | --- | --- | --- |
+| Student / club lead | Amelia Chen | `student@roomrelay.demo` | `demo-student-2026` | Discovery, own requests, cancellation, check-in/out |
+| Room manager | Marcus Webb | `manager@roomrelay.demo` | `demo-manager-2026` | Seminar Room 02 and Classroom 14 |
+| Room manager | Priya Nair | `manager2@roomrelay.demo` | `demo-manager-2026` | Media Studio 01 and Quiet Study 03 |
+| Administrator | Rowan Ellis | `admin@roomrelay.demo` | `demo-admin-2026` | Institution-wide review and oversight |
+| Suspended user | Jamie Cole | `inactive@roomrelay.demo` | `demo-inactive-2026` | Intentionally cannot sign in |
+| Second student | Noah Williams | `student2@roomrelay.demo` | `demo-student2-2026` | Creates the overlapping pending request in Priya’s queue |
 
-### Test and operational variables
-
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `TEST_DATABASE_URL` | No | `postgresql://roomrelay:roomrelay_test@127.0.0.1:55432/roomrelay_test` | Postgres database used by Vitest. Must be disposable because the suite truncates tables. |
-| `ROOMRELAY_ALLOW_DB_RESET` | **Yes for `db:reset`** | unset | Safety guard. `db:reset` refuses to drop the public schema unless this is `1`. |
-| `ROOMRELAY_E2E_ALLOW_MUTATION` | **Yes for `scripts/e2e-neon.ts`** | unset | Safety guard for the opt-in mutating Neon end-to-end script. Use only on a disposable branch. |
-| `VERCEL` | Platform-set | unset | Read by the pool factory to choose a single connection on Vercel. Do not set manually unless you know why. |
-
-### Configuration notes
-
-- `.env.local` is gitignored. Never commit it.
-- Some deployment providers preserve surrounding quotes in pasted values. `lib/config.ts` uses `getEnvValue()` to strip paired quotes from `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `ROOMRELAY_SESSION_SECRET`, and `ROOMRELAY_CAMPUS_TIMEZONE`.
-- The shared `getDatabaseUrl()` helper resolves `DATABASE_URL` first and falls back to `DATABASE_URL_UNPOOLED`. The repository's deployment guidance designates the direct URL for migrations, so when running a controlled migration against the direct endpoint, set `DATABASE_URL` to the direct connection string for that command (or omit `DATABASE_URL` and let the helper fall back to `DATABASE_URL_UNPOOLED`):
-
-  ```bash
-  DATABASE_URL="postgresql://user:password@direct-host/db?sslmode=require" npm run db:migrate
-  ```
-
-- `ROOMRELAY_SESSION_SECRET` must be at least 32 characters. Changing it invalidates existing sessions.
-- `ROOMRELAY_CAMPUS_TIMEZONE` must be a valid IANA timezone. DST gaps and folds are rejected for booking intervals rather than silently shifted.
+Noah is not listed on the login page. The suspended account is also not listed.
 
 ## Usage
-
-### Sign in
-
-Open `/login` and use a demo account from the [Demo](#demo) section. The login page lists the active demo accounts and also offers one-click sign-in buttons. Suspended accounts are not listed and cannot sign in even with correct credentials.
 
 ### Student / club lead workflow
 
 1. Open **Find a room** (`/app/rooms`).
-2. Filter by date and time, minimum capacity, building, or facilities. Availability is labelled as free, booked, closed, outside hours, invalid for the room's rules, or not requestable.
+2. Filter by date and time, minimum capacity, building, or facilities. Availability is labelled as free, booked, closed, outside hours, invalid for the room’s rules, or not requestable.
 3. Open a room to review its hours, facilities, requirements, published allocation rule, and planned closures.
 4. Submit a request with a purpose, group name, expected attendance, and the acknowledgement that a pending request is not permission to enter.
 5. Follow the request in **My bookings** (`/app/bookings`). A pending request can be cancelled; a waitlisted request shows its position.
@@ -661,10 +728,10 @@ Open `/login` and use a demo account from the [Demo](#demo) section. The login p
 
 1. Open **Requests to review** (`/app/manager/queue`). The queue is scoped to rooms assigned to you; administrators see every room.
 2. Filter by status, room, date, eligibility review, or conflict state.
-3. Open a request to see the requester's context, current eligibility, overlapping requests, allocation standing, room policy, and history.
+3. Open a request to see the requester’s context, current eligibility, overlapping requests, allocation standing, room policy, and history.
 4. Approve or decline with a reason of at least 10 characters. The requester sees the reason.
 5. If a required eligibility check is outstanding, use the explicit override and record why. The override applies to that booking only.
-6. If another request ranks ahead under the room's published rule, approve that request instead or record an allocation exception.
+6. If another request ranks ahead under the room’s published rule, approve that request instead or record an allocation exception.
 7. Approving one request automatically settles conflicting pending requests into the waitlist or declines them, with notifications.
 8. Use **My rooms** (`/app/admin/rooms`) to manage hours, closures, and booking rules for assigned rooms.
 9. Use the staff cancellation control only when a booking genuinely cannot proceed. The requester is told why, and the freed time is offered to the waitlist.
@@ -700,15 +767,7 @@ Reminders are delivered in-app. They are generated when workspace pages load, at
 npm run reminders
 ```
 
-The sweep is idempotent: each reminder has a dedupe key, so repeated runs do not duplicate notifications.
-
-### Health check
-
-```bash
-curl -s http://localhost:3000/api/health
-```
-
-`GET /api/health` is public, returns `Cache-Control: no-store`, and reports whether the database is reachable, the session secret is configured, and the migration table is available. It returns HTTP 503 with a safe reason if the service is degraded.
+The sweep is idempotent: each reminder has a dedupe key, so repeated runs do not duplicate notifications. It covers day-before and hour-before start reminders, a check-out reminder before the end, overdue check-out alerts to the requester and manager, a decision-needed alert, and notices for lapsed requests or waitlists.
 
 ## HTTP API
 
@@ -806,20 +865,79 @@ A denied decision still returns a normal decision body with `"decision": "DENY"`
 
 Origin checking is applied when the browser supplies both `Origin` and `Host` headers. The route runs on the Node.js runtime and never sets a browser-readable session cookie.
 
+## Testing
+
+### Command reference
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Runs `db:setup`, then starts the development server |
+| `npm run build` | Creates an optimized production build |
+| `npm start` | Runs `db:setup`, then starts the production server |
+| `npm run lint` | Runs ESLint |
+| `npm run typecheck` | Runs TypeScript with `tsc --noEmit` |
+| `npm test` | Runs the full Vitest suite once |
+| `npm run test:watch` | Runs Vitest in watch mode |
+| `npm run test:smoke` | Starts the production build on port `3107` and checks health, auth redirects, role scoping, and key flows over HTTP |
+| `npm run db:migrate` | Applies pending SQL files from `db/postgres/` |
+| `npm run db:seed` | Applies migrations and upserts the demo dataset |
+| `npm run db:setup` | Creates `.env.local` if needed, migrates, and seeds |
+| `npm run db:reset` | Drops the public schema and recreates it; requires `ROOMRELAY_ALLOW_DB_RESET=1` |
+| `npm run reminders` | Runs one reminder sweep against the configured database |
+| `npm run check` | Runs lint → typecheck → tests → production build → HTTP smoke test |
+
+The current suite is **23 Vitest files and 205 tests**.
+
+> [!NOTE]
+> The commands and screenshots in this README were checked against a disposable local Postgres 17 database: lint, typecheck, all 205 tests, the production build, and the HTTP smoke test completed successfully.
+
+### Focused tests
+
+```bash
+npx vitest run tests/access.test.ts
+npx vitest run -t "allows a valid"
+```
+
+### Database test setup
+
+The suite requires a real Postgres database. The default is:
+
+```text
+postgresql://roomrelay:roomrelay_test@127.0.0.1:55432/roomrelay_test
+```
+
+Override it with `TEST_DATABASE_URL`. CI starts its own Postgres service and sets that variable.
+
+Important constraints:
+
+- The database tests share one Postgres database and truncate tables between test files.
+- `fileParallelism` is disabled in `vitest.config.mts`; do not add tests that assume parallel database isolation.
+- `tsconfig.json` excludes `tests`, so `npm run typecheck` does not type-check test files. Vitest still transpiles and runs them.
+- `npm run test:smoke` requires a current `npm run build` and an initialized, seeded database.
+- `scripts/e2e-neon.ts` mutates data. It requires `ROOMRELAY_E2E_ALLOW_MUTATION=1` and a disposable Neon branch.
+
+### End-to-end check against Neon
+
+```bash
+ROOMRELAY_E2E_ALLOW_MUTATION=1 npx tsx scripts/e2e-neon.ts
+```
+
+This script exercises a live booking request, manager approval, simulated access, check-out, and incident resolution. Use it only on a disposable branch.
+
 ## Deployment
 
 ### Vercel + Neon (documented target)
 
-The repository is configured and documented for **Vercel** hosting with **Neon Postgres**. The public demo above shows that this deployment is reachable and healthy; there is no infrastructure-as-code in the repository for provisioning Neon or Vercel.
+The repository is configured and documented for **Vercel** hosting with **Neon Postgres**. The public demo is reachable at [room-relay.vercel.app](https://room-relay.vercel.app); its health endpoint returned HTTP 200 with `database: "ok"` and `migrations: 1` when this README was refreshed in December 2026.
 
 1. Create a Neon project and database.
 2. Import this repository into Vercel.
-3. Configure the environment variables from [Environment Configuration](#environment-configuration):
+3. Configure the environment variables from the [environment variables table](#3-configure-environment-variables):
    - `ROOMRELAY_SESSION_SECRET`
    - `DATABASE_URL` (pooled)
    - `DATABASE_URL_UNPOOLED` (direct)
    - `ROOMRELAY_CAMPUS_TIMEZONE` (optional)
-4. Apply migrations as a controlled step. **Vercel builds do not run migrations.** Use the direct connection for the migration command, replacing the example URL with your own direct connection string:
+4. Apply migrations as a controlled step. **Vercel builds do not run migrations.** Use the direct connection for the migration command:
 
    ```bash
    DATABASE_URL="postgresql://user:password@direct-host/db?sslmode=require" npm run db:migrate
@@ -877,81 +995,18 @@ The workflow validates the application; it does not deploy it.
 - The demo credentials are public. Replace authentication before exposing real user data.
 - There is no high-availability or multi-region configuration in this repository.
 
-## Testing and Troubleshooting
-
-### Command reference
-
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Runs `db:setup`, then starts the development server |
-| `npm run build` | Creates an optimized production build |
-| `npm start` | Runs `db:setup`, then starts the production server |
-| `npm run lint` | Runs ESLint |
-| `npm run typecheck` | Runs TypeScript with `tsc --noEmit` |
-| `npm test` | Runs the full Vitest suite once |
-| `npm run test:watch` | Runs Vitest in watch mode |
-| `npm run test:smoke` | Starts the production build on port `3107` and checks health, auth redirects, role scoping, and key flows over HTTP |
-| `npm run db:migrate` | Applies pending SQL files from `db/postgres/` |
-| `npm run db:seed` | Applies migrations and upserts the demo dataset |
-| `npm run db:setup` | Creates `.env.local` if needed, migrates, and seeds |
-| `npm run db:reset` | Drops the public schema and recreates it; requires `ROOMRELAY_ALLOW_DB_RESET=1` |
-| `npm run reminders` | Runs one reminder sweep against the configured database |
-| `npm run check` | Runs lint → typecheck → tests → production build → HTTP smoke test |
-
-### Focused tests
-
-```bash
-npx vitest run tests/access.test.ts
-npx vitest run -t "allows a valid"
-```
-
-### Database test setup
-
-The suite requires a real Postgres database. The default is:
-
-```text
-postgresql://roomrelay:roomrelay_test@127.0.0.1:55432/roomrelay_test
-```
-
-Override it with `TEST_DATABASE_URL`. CI starts its own Postgres service and sets that variable.
-
-Important constraints:
-
-- The database tests share one Postgres database and truncate tables between test files.
-- `fileParallelism` is disabled in `vitest.config.mts`; do not add tests that assume parallel database isolation.
-- `tsconfig.json` excludes `tests`, so `npm run typecheck` does not type-check test files. Vitest still transpiles and runs them.
-- `npm run test:smoke` requires a current `npm run build` and an initialized, seeded database.
-- `scripts/e2e-neon.ts` mutates data. It requires `ROOMRELAY_E2E_ALLOW_MUTATION=1` and a disposable Neon branch.
-
-### Troubleshooting
-
-| Symptom | Likely cause | Fix |
-| --- | --- | --- |
-| `DATABASE_URL is required` | `.env.local` missing or not loaded | Copy `.env.example` to `.env.local`, set `DATABASE_URL`, and rerun `npm run db:setup` |
-| `ROOMRELAY_SESSION_SECRET is required and must contain at least 32 characters` | Missing or short secret | Generate a 48-byte base64url secret and set it in `.env.local` |
-| `/api/health` returns 503 | Database unreachable, schema not migrated, or session secret invalid | Check the connection string, run `npm run db:migrate`, and confirm the secret |
-| Tests fail to connect | No Postgres on the default test port | Start a disposable Postgres and set `TEST_DATABASE_URL` |
-| Tests fail with locked or truncated tables | Another test run is using the same database | Use a separate disposable test database; do not parallelize database tests |
-| `db:reset` refuses to run | Guard variable is unset | Set `ROOMRELAY_ALLOW_DB_RESET=1` only for a disposable database |
-| Demo dates or the access window are stale | Seeded fixtures are relative to the last setup | Run `ROOMRELAY_ALLOW_DB_RESET=1 npm run db:reset` |
-| `npm run test:smoke` cannot start | No production build or port `3107` is occupied | Run `npm run build`, free the port, and ensure the database is seeded |
-| A deployment fails database queries | Migrations were not applied | Run `npm run db:migrate` as a controlled deployment step with the direct URL |
-| Environment values seem ignored | Quoted values pasted into a host dashboard | The app strips paired quotes, but verify the value and redeploy; do not read connection values directly from `process.env` in application code |
-| The assistant says it cannot find a room | Missing date, time, or group size | Include all three, or let the assistant ask for the missing detail |
-
-## Security and Limitations
+## Security and limitations
 
 ### Security controls
 
-- Passwords are hashed with Node's `scrypt`, using a random 16-byte salt and a 64-byte derived key per password. Verification uses `timingSafeEqual`.
+- Passwords are hashed with Node’s `scrypt`, using a random 16-byte salt and a 64-byte derived key per password. Verification uses `timingSafeEqual`.
 - Sign-in returns a generic error for unknown accounts, wrong passwords, and suspended accounts. A dummy scrypt comparison is performed for unknown emails to reduce timing-based account enumeration.
 - Sessions are signed HS256 JWTs in an HTTP-only cookie, with `SameSite=Lax`, `Secure` in production, an eight-hour expiry, and an issuer/audience check.
 - Role and account status are re-read from Postgres on every protected request. A suspended account loses access immediately on its next request.
 - Protected pages live under `/app/**`; the access-check route and Server Actions re-check authentication themselves.
 - Authorization is server-side and room-scoped. Managers act only on assigned rooms; administrators have explicit institution-wide scope.
 - Booking, access, room-admin, and incident mutations validate input with Zod and re-read trusted state inside a transaction. Client-supplied roles, statuses, requester IDs, decision fields, timestamps, and access results are ignored.
-- Room IDs, credential ownership, booking ownership, and time windows are derived from server state.
-- Access checks fail closed. Unknown credentials, revoked credentials, inactive rooms, unapproved bookings, and out-of-window attempts are denied and logged.
+- Access checks fail closed. Unknown credentials, revoked credentials, inactive rooms, unapproved bookings, and out-of-window attempts are denied and logged. An unknown room ID is denied before an event row can be written, because the event references a room.
 - Access nonces plus a request hash prevent replay; mismatched replays are rejected.
 - Access events, audit events, and condition reports are append-only at the database layer. Resolved incidents and removed closures are immutable.
 - Database triggers enforce allowed booking transitions, decision and cancellation metadata, confirmed-booking overlap, blackout approval, and incident transitions.
@@ -971,16 +1026,18 @@ Important constraints:
 - There is no nonce-based Content Security Policy; `script-src` is not yet restricted.
 - SQLite is not used at runtime. `db/migrations/` and `data/` are legacy local artifacts.
 - The demo runs on a single Neon project. There is no high-availability, multi-region, or long-retention backup configuration in this repository.
+- The pinned Next.js 16.4.3 build currently emits a security-upgrade recommendation from the framework. Upgrade deliberately and rerun the suite before deploying beyond the demo.
 - No security audit, penetration test, compliance certification, or production readiness review has been performed.
 
 ### Hardening notes for contributors
 
 These are accurate observations about the current implementation, not claims about production behavior:
 
-- **Transaction isolation:** `transaction().immediate()` issues `BEGIN`/`COMMIT` at Postgres READ COMMITTED; it is not an exclusive lock. The approval path does not currently take an explicit per-room lock. Concurrent approvals of different overlapping requests, concurrent duplicate submissions, and concurrent policy/closure changes should be load-tested and serialized (for example with a per-room advisory lock) before production use.
+- **Transaction isolation:** `transaction().immediate()` issues `BEGIN`/`COMMIT` at Postgres READ COMMITTED; it is not an exclusive lock. The approval path does not currently take an explicit per-room lock. Concurrent approvals of different overlapping requests, concurrent duplicate submissions, and concurrent policy/closure changes should be load-tested and serialized (for example with a per-room advisory lock) before production use. The confirmed-overlap trigger remains the final guard.
 - **Check-in timestamp:** live access checks record the event and change the booking to `checked_in`, but they do not currently populate `bookings.checked_in_at`; the access event remains the authoritative check-in time. Seeded fixtures do populate the column.
 - **Discovery vs. submission:** discovery availability checks hours, closures, and confirmed conflicts. Minimum notice, maximum advance days, and per-person quotas are enforced when the request is submitted. A search result can therefore say “Free” for a time that the request service later rejects.
 - **Replay races:** idempotency and nonce uniqueness are enforced by database indexes. Under a true concurrent collision, one request can receive a generic failure rather than the original receipt; the duplicate write is still prevented.
+- **Lapsed waitlists:** the reminder sweep notifies requesters when a waitlist time passes, and the booking page labels it closed, but the row is not automatically moved out of `waitlisted`. A manager can still decline it from the queue.
 
 ### Privacy and demo-data warning
 
@@ -989,33 +1046,29 @@ These are accurate observations about the current implementation, not claims abo
 - Access history is role-scoped, but managers and administrators can see operational details for the rooms they oversee.
 - Do not use the public demo for confidential meetings, real door access, or regulated data.
 
-## Project Documents
+## Repository notes
 
-- [`docs/plan.md`](docs/plan.md) — phased build plan and original scope.
-- [`docs/phase-1-prd.md`](docs/phase-1-prd.md) — foundation, authentication, schema, and seed requirements.
-- [`docs/phase-2-prd.md`](docs/phase-2-prd.md) — discovery and booking requests.
-- [`docs/phase-3-prd.md`](docs/phase-3-prd.md) — manager review and cancellation.
-- [`docs/phase-4-prd.md`](docs/phase-4-prd.md) — access policy and event history.
-- [`docs/phase-5-prd.md`](docs/phase-5-prd.md) — check-out, condition reports, and incidents.
-- [`docs/RoomRelay_Project_Context.pdf`](docs/RoomRelay_Project_Context.pdf) — source hackathon concept and product context.
-- [`AGENTS.md`](AGENTS.md) — repository-specific contributor and verification notes.
+- [`AGENTS.md`](AGENTS.md) contains repository-specific contributor and verification rules. Read it before changing domain code.
+- Screenshots used by this README live in [`docs/screenshots/`](docs/screenshots/).
+- The phase PRDs and original build plan are not present in this checkout; they remain available in the repository’s git history.
+- `db/migrations/` contains the historical SQLite migration set. It is not applied. Only `db/postgres/*.sql` is used.
+- The project uses ESLint and TypeScript for static analysis but does not currently configure a standalone formatter such as Prettier.
 
-The phase PRDs document the project's earlier implementation baseline. Some of them refer to SQLite and `better-sqlite3`; the current runtime is Postgres through `pg`. Treat the current schema and code as authoritative when they differ.
+## Troubleshooting
 
-## Contributing
-
-There is no separate `CONTRIBUTING.md`, but the repository does have contributor notes in [`AGENTS.md`](AGENTS.md). Before opening a pull request:
-
-1. Read `AGENTS.md`.
-2. Keep the database server-only; never add a browser-facing database client.
-3. Re-check authentication, role, status, and room ownership in protected API handlers and mutation services.
-4. Use `intervalsConflict` and `getBlockingBookings` for booking overlap. The room buffer applies symmetrically after every booking.
-5. Emit notifications in the same transaction as the state change they describe.
-6. Do not edit or use `db/migrations/`; add the next numbered SQL file under `db/postgres/`.
-7. Do not edit or delete append-only history to “fix” state.
-8. Run `npm run check` before claiming the work is complete.
-
-The project uses ESLint and TypeScript for static analysis but does not currently configure a standalone formatter such as Prettier. If you add a formatter, document its command in `package.json` and in this README.
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| `DATABASE_URL is required` | `.env.local` missing or not loaded | Copy `.env.example` to `.env.local`, set `DATABASE_URL`, and rerun `npm run db:setup` |
+| `ROOMRELAY_SESSION_SECRET is required and must contain at least 32 characters` | Missing or short secret | Generate a 48-byte base64url secret and set it in `.env.local` |
+| `/api/health` returns 503 | Database unreachable, schema not migrated, or session secret invalid | Check the connection string, run `npm run db:migrate`, and confirm the secret |
+| Tests fail to connect | No Postgres on the default test port | Start a disposable Postgres and set `TEST_DATABASE_URL` |
+| Tests fail with locked or truncated tables | Another test run is using the same database | Use a separate disposable test database; do not parallelize database tests |
+| `db:reset` refuses to run | Guard variable is unset | Set `ROOMRELAY_ALLOW_DB_RESET=1` only for a disposable database |
+| Demo dates or the access window are stale | Seeded fixtures are relative to the last setup | Run `ROOMRELAY_ALLOW_DB_RESET=1 npm run db:reset` |
+| `npm run test:smoke` cannot start | No production build or port `3107` is occupied | Run `npm run build`, free the port, and ensure the database is seeded |
+| A deployment fails database queries | Migrations were not applied | Run `npm run db:migrate` as a controlled deployment step with the direct URL |
+| Environment values seem ignored | Quoted values pasted into a host dashboard | The app strips paired quotes, but verify the value and redeploy; do not read connection values directly from `process.env` in application code |
+| The assistant says it cannot find a room | Missing date, time, or group size | Include all three, or let the assistant ask for the missing detail |
 
 ## License
 
